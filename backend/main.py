@@ -39,7 +39,7 @@ def create_department(dept: Department, session: Session = Depends(get_session))
 
 @app.get("/departments")
 def list_departments(session: Session = Depends(get_session)):
-    return session.exec(select(Department).order_by(Department.company_name, Department.name)).all()
+    return session.exec(select(Department).order_by(Department.id)).all()
 
 @app.put("/departments/{department_id}")
 def update_department(department_id: int, payload: DepartmentUpdate, session: Session = Depends(get_session)):
