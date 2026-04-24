@@ -6,7 +6,8 @@
     "@vitejs/plugin-react": "latest",
     "vite": "latest",
     "react": "latest",
-    "react-dom": "latest"
+    "react-dom": "latest",
+    "bootstrap": "^5.3.3"
   },
   "devDependencies": {}
 }

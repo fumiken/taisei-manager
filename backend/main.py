@@ -16,6 +16,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# これはプロジェクト内での「役割」
 FIXED_ROLES = ["PM", "営業", "Backend", "Frontend", "Infra", "Designer", "QA", "Support", "Other"]
 
 @app.on_event("startup")
@@ -164,6 +165,8 @@ def list_assignments(session: Session = Depends(get_session)):
         dept = session.get(Department, member.department_id) if member else None
         data = a.model_dump()
         data["member_name"] = member.name if member else ""
+        data["company_name"] = member.company_name if member else ""
+        data["position_name"] = member.position_name if member else ""
         data["department_name"] = dept.name if dept else ""
         data["project_name"] = project.name if project else ""
         result.append(data)
@@ -193,6 +196,8 @@ def suggest_members(req: SuggestRequest, session: Session = Depends(get_session)
         suggestions.append({
             "member_id": member.id,
             "name": member.name,
+            "company_name": member.company_name,
+            "position_name": member.position_name,
             "department_name": dept.name if dept else "",
             "skills": member.skills,
             "capacity_hours": member.monthly_capacity_hours,
@@ -221,6 +226,16 @@ def draw_edge(edge_id: str, source: str, target: str):
         f'</mxCell>'
     )
 
+def member_label(role: str, member: Member, dept: Department | None, hours: int):
+    return (
+        f"役割: {role}\n"
+        f"氏名: {member.name}\n"
+        f"会社: {member.company_name}\n"
+        f"役職: {member.position_name}\n"
+        f"部署: {dept.name if dept else ''}\n"
+        f"{hours}h/月"
+    )
+
 @app.get("/projects/{project_id}/drawio")
 def export_drawio(project_id: int, session: Session = Depends(get_session)):
     project = session.get(Project, project_id)
@@ -235,11 +250,9 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
     cells = [
         '<mxCell id="0"/>',
         '<mxCell id="1" parent="0"/>',
-        # プロジェクト名は中央上に固定。矢印は接続しない。
-        draw_node("project_title", f"プロジェクト\n{project.name}", 390, 20, 280, 70, "#dae8fc"),
+        draw_node("project_title", f"プロジェクト\n{project.name}", 390, 20, 300, 70, "#dae8fc"),
     ]
 
-    # PMは中央上寄り。未設定でも矢印接続用にPM枠を出す。
     pm_node_ids = []
     if pm_assignments:
         for i, assignment in enumerate(pm_assignments):
@@ -251,18 +264,17 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
             pm_node_ids.append(node_id)
             cells.append(draw_node(
                 node_id,
-                f"PM\n{member.name}\n部署: {dept.name if dept else ''}\n{assignment.hours_per_month}h/月",
-                390 + i * 240,
+                member_label("PM", member, dept, assignment.hours_per_month),
+                390 + i * 260,
                 130,
-                220,
-                90,
+                240,
+                140,
                 "#fff2cc"
             ))
     else:
         pm_node_ids.append("pm_empty")
-        cells.append(draw_node("pm_empty", "PM\n未設定", 420, 130, 220, 80, "#f8cecc", dashed=True))
+        cells.append(draw_node("pm_empty", "役割: PM\n未設定", 420, 140, 240, 90, "#f8cecc", dashed=True))
 
-    # 営業は右上。営業 -> PM の矢印。
     if sales_assignments:
         for i, assignment in enumerate(sales_assignments):
             member = session.get(Member, assignment.member_id)
@@ -272,36 +284,35 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
             node_id = f"sales_{assignment.id}"
             cells.append(draw_node(
                 node_id,
-                f"営業\n{member.name}\n部署: {dept.name if dept else ''}\n{assignment.hours_per_month}h/月",
-                760,
-                110 + i * 100,
-                230,
-                90,
+                member_label("営業", member, dept, assignment.hours_per_month),
+                770,
+                120 + i * 150,
+                250,
+                140,
                 "#e1d5e7"
             ))
             for pm_node_id in pm_node_ids:
                 cells.append(draw_edge(f"edge_sales_{assignment.id}_{pm_node_id}", node_id, pm_node_id))
     else:
-        cells.append(draw_node("sales_empty", "営業\n未設定", 760, 110, 230, 80, "#f8cecc", dashed=True))
+        cells.append(draw_node("sales_empty", "役割: 営業\n未設定", 770, 130, 250, 90, "#f8cecc", dashed=True))
         for pm_node_id in pm_node_ids:
             cells.append(draw_edge(f"edge_sales_empty_{pm_node_id}", "sales_empty", pm_node_id))
 
-    # PM -> 他メンバー の矢印
     for i, assignment in enumerate(other_assignments):
         member = session.get(Member, assignment.member_id)
         if not member:
             continue
         dept = session.get(Department, member.department_id)
         node_id = f"member_{assignment.id}"
-        x = 80 + (i % 4) * 240
-        y = 300 + (i // 4) * 120
+        x = 60 + (i % 4) * 270
+        y = 340 + (i // 4) * 170
         cells.append(draw_node(
             node_id,
-            f"{assignment.role}\n{member.name}\n部署: {dept.name if dept else ''}\n{assignment.hours_per_month}h/月",
+            member_label(assignment.role, member, dept, assignment.hours_per_month),
             x,
             y,
-            220,
-            90,
+            250,
+            140,
             "#d5e8d4"
         ))
         for pm_node_id in pm_node_ids:
@@ -309,7 +320,7 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
 
     xml = f'''<mxfile host="app.diagrams.net">
   <diagram name="{html.escape(project.name)}">
-    <mxGraphModel dx="1200" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+    <mxGraphModel dx="1300" dy="1000" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1400" pageHeight="1000" math="0" shadow="0">
       <root>
         {''.join(cells)}
       </root>
