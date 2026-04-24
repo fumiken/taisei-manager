@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session, select
 from database import create_db_and_tables, get_session
 from models import Department, Member, Project, Assignment
-from schemas import SuggestRequest
+from schemas import SuggestRequest, DepartmentUpdate, ProjectUpdate, MemberUpdate
 import html
 
 app = FastAPI(title="Taisei Manager")
@@ -41,6 +41,29 @@ def create_department(dept: Department, session: Session = Depends(get_session))
 def list_departments(session: Session = Depends(get_session)):
     return session.exec(select(Department)).all()
 
+@app.put("/departments/{department_id}")
+def update_department(department_id: int, payload: DepartmentUpdate, session: Session = Depends(get_session)):
+    dept = session.get(Department, department_id)
+    if not dept:
+        raise HTTPException(status_code=404, detail="Department not found")
+    dept.name = payload.name
+    session.add(dept)
+    session.commit()
+    session.refresh(dept)
+    return dept
+
+@app.delete("/departments/{department_id}")
+def delete_department(department_id: int, session: Session = Depends(get_session)):
+    members = session.exec(select(Member).where(Member.department_id == department_id)).all()
+    if members:
+        raise HTTPException(status_code=400, detail="この部署に所属するメンバーがいるため削除できません")
+    dept = session.get(Department, department_id)
+    if not dept:
+        raise HTTPException(status_code=404, detail="Department not found")
+    session.delete(dept)
+    session.commit()
+    return {"deleted": True, "department_id": department_id}
+
 @app.post("/members")
 def create_member(member: Member, session: Session = Depends(get_session)):
     session.add(member)
@@ -53,15 +76,40 @@ def list_members(session: Session = Depends(get_session)):
     members = session.exec(select(Member)).all()
     result = []
     for member in members:
-        assignments = session.exec(
-            select(Assignment).where(Assignment.member_id == member.id)
-        ).all()
+        assignments = session.exec(select(Assignment).where(Assignment.member_id == member.id)).all()
         assigned_hours = sum(a.hours_per_month for a in assignments)
+        dept = session.get(Department, member.department_id)
         data = member.model_dump()
+        data["department_name"] = dept.name if dept else ""
         data["assigned_hours"] = assigned_hours
         data["available_hours"] = member.monthly_capacity_hours - assigned_hours
         result.append(data)
     return result
+
+@app.put("/members/{member_id}")
+def update_member(member_id: int, payload: MemberUpdate, session: Session = Depends(get_session)):
+    member = session.get(Member, member_id)
+    if not member:
+        raise HTTPException(status_code=404, detail="Member not found")
+    update_data = payload.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
+        setattr(member, key, value)
+    session.add(member)
+    session.commit()
+    session.refresh(member)
+    return member
+
+@app.delete("/members/{member_id}")
+def delete_member(member_id: int, session: Session = Depends(get_session)):
+    assignments = session.exec(select(Assignment).where(Assignment.member_id == member_id)).all()
+    for a in assignments:
+        session.delete(a)
+    member = session.get(Member, member_id)
+    if not member:
+        raise HTTPException(status_code=404, detail="Member not found")
+    session.delete(member)
+    session.commit()
+    return {"deleted": True, "member_id": member_id}
 
 @app.post("/projects")
 def create_project(project: Project, session: Session = Depends(get_session)):
@@ -73,6 +121,31 @@ def create_project(project: Project, session: Session = Depends(get_session)):
 @app.get("/projects")
 def list_projects(session: Session = Depends(get_session)):
     return session.exec(select(Project)).all()
+
+@app.put("/projects/{project_id}")
+def update_project(project_id: int, payload: ProjectUpdate, session: Session = Depends(get_session)):
+    project = session.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    update_data = payload.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
+        setattr(project, key, value)
+    session.add(project)
+    session.commit()
+    session.refresh(project)
+    return project
+
+@app.delete("/projects/{project_id}")
+def delete_project(project_id: int, session: Session = Depends(get_session)):
+    assignments = session.exec(select(Assignment).where(Assignment.project_id == project_id)).all()
+    for a in assignments:
+        session.delete(a)
+    project = session.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="Project not found")
+    session.delete(project)
+    session.commit()
+    return {"deleted": True, "project_id": project_id}
 
 @app.post("/assignments")
 def create_assignment(assignment: Assignment, session: Session = Depends(get_session)):
@@ -88,8 +161,10 @@ def list_assignments(session: Session = Depends(get_session)):
     for a in assignments:
         member = session.get(Member, a.member_id)
         project = session.get(Project, a.project_id)
+        dept = session.get(Department, member.department_id) if member else None
         data = a.model_dump()
         data["member_name"] = member.name if member else ""
+        data["department_name"] = dept.name if dept else ""
         data["project_name"] = project.name if project else ""
         result.append(data)
     return result
@@ -107,44 +182,41 @@ def delete_assignment(assignment_id: int, session: Session = Depends(get_session
 def suggest_members(req: SuggestRequest, session: Session = Depends(get_session)):
     members = session.exec(select(Member)).all()
     suggestions = []
-
     for member in members:
-        assignments = session.exec(
-            select(Assignment).where(Assignment.member_id == member.id)
-        ).all()
+        assignments = session.exec(select(Assignment).where(Assignment.member_id == member.id)).all()
         assigned_hours = sum(a.hours_per_month for a in assignments)
         available_hours = member.monthly_capacity_hours - assigned_hours
-
+        dept = session.get(Department, member.department_id)
         skill_score = 50 if req.required_skill.lower() in member.skills.lower() else 0
         hour_score = min(max(available_hours, 0), req.required_hours)
         overload_penalty = -100 if available_hours < req.required_hours else 0
-        score = skill_score + hour_score + overload_penalty
-
         suggestions.append({
             "member_id": member.id,
             "name": member.name,
+            "department_name": dept.name if dept else "",
             "skills": member.skills,
             "capacity_hours": member.monthly_capacity_hours,
             "assigned_hours": assigned_hours,
             "available_hours": available_hours,
-            "score": score,
+            "score": skill_score + hour_score + overload_penalty,
         })
-
     suggestions.sort(key=lambda x: x["score"], reverse=True)
     return suggestions
 
-def draw_node(cell_id: str, value: str, x: int, y: int, w: int, h: int, fill: str):
+def draw_node(cell_id: str, value: str, x: int, y: int, w: int, h: int, fill: str, dashed: bool = False):
     safe_value = html.escape(value).replace("\n", "&#xa;")
+    dashed_style = "dashed=1;" if dashed else ""
     return (
         f'<mxCell id="{cell_id}" value="{safe_value}" '
-        f'style="rounded=1;whiteSpace=wrap;html=1;fillColor={fill};" vertex="1" parent="1">'
+        f'style="rounded=1;whiteSpace=wrap;html=1;{dashed_style}fillColor={fill};" vertex="1" parent="1">'
         f'<mxGeometry x="{x}" y="{y}" width="{w}" height="{h}" as="geometry"/>'
         f'</mxCell>'
     )
 
 def draw_edge(edge_id: str, source: str, target: str):
     return (
-        f'<mxCell id="{edge_id}" edge="1" parent="1" source="{source}" target="{target}">'
+        f'<mxCell id="{edge_id}" edge="1" parent="1" source="{source}" target="{target}" '
+        f'style="endArrow=classic;html=1;rounded=0;">'
         f'<mxGeometry relative="1" as="geometry"/>'
         f'</mxCell>'
     )
@@ -155,10 +227,7 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
     if not project:
         return Response("Project not found", status_code=404)
 
-    assignments = session.exec(
-        select(Assignment).where(Assignment.project_id == project_id)
-    ).all()
-
+    assignments = session.exec(select(Assignment).where(Assignment.project_id == project_id)).all()
     pm_assignments = [a for a in assignments if a.role == "PM"]
     sales_assignments = [a for a in assignments if a.role == "営業"]
     other_assignments = [a for a in assignments if a.role not in ["PM", "営業"]]
@@ -166,69 +235,77 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
     cells = [
         '<mxCell id="0"/>',
         '<mxCell id="1" parent="0"/>',
-        draw_node("project", project.name, 360, 120, 220, 60, "#dae8fc")
+        # プロジェクト名は中央上に固定。矢印は接続しない。
+        draw_node("project_title", f"プロジェクト\n{project.name}", 390, 20, 280, 70, "#dae8fc"),
     ]
 
-    # PMは体制図の一番上
+    # PMは中央上寄り。未設定でも矢印接続用にPM枠を出す。
+    pm_node_ids = []
     if pm_assignments:
         for i, assignment in enumerate(pm_assignments):
             member = session.get(Member, assignment.member_id)
             if not member:
                 continue
+            dept = session.get(Department, member.department_id)
             node_id = f"pm_{assignment.id}"
+            pm_node_ids.append(node_id)
             cells.append(draw_node(
                 node_id,
-                f"PM\n{member.name}\n{assignment.hours_per_month}h/月",
-                360 + (i * 240),
-                20,
+                f"PM\n{member.name}\n部署: {dept.name if dept else ''}\n{assignment.hours_per_month}h/月",
+                390 + i * 240,
+                130,
                 220,
-                70,
+                90,
                 "#fff2cc"
             ))
-            cells.append(draw_edge(f"edge_pm_{assignment.id}", node_id, "project"))
     else:
-        cells.append(draw_node("pm_empty", "PM\n未設定", 360, 20, 220, 70, "#f8cecc"))
-        cells.append(draw_edge("edge_pm_empty", "pm_empty", "project"))
+        pm_node_ids.append("pm_empty")
+        cells.append(draw_node("pm_empty", "PM\n未設定", 420, 130, 220, 80, "#f8cecc", dashed=True))
 
-    # 営業は右上
+    # 営業は右上。営業 -> PM の矢印。
     if sales_assignments:
         for i, assignment in enumerate(sales_assignments):
             member = session.get(Member, assignment.member_id)
             if not member:
                 continue
+            dept = session.get(Department, member.department_id)
             node_id = f"sales_{assignment.id}"
             cells.append(draw_node(
                 node_id,
-                f"営業\n{member.name}\n{assignment.hours_per_month}h/月",
-                650,
-                20 + (i * 90),
-                220,
-                70,
+                f"営業\n{member.name}\n部署: {dept.name if dept else ''}\n{assignment.hours_per_month}h/月",
+                760,
+                110 + i * 100,
+                230,
+                90,
                 "#e1d5e7"
             ))
-            cells.append(draw_edge(f"edge_sales_{assignment.id}", node_id, "project"))
+            for pm_node_id in pm_node_ids:
+                cells.append(draw_edge(f"edge_sales_{assignment.id}_{pm_node_id}", node_id, pm_node_id))
     else:
-        cells.append(draw_node("sales_empty", "営業\n未設定", 650, 20, 220, 70, "#f8cecc"))
-        cells.append(draw_edge("edge_sales_empty", "sales_empty", "project"))
+        cells.append(draw_node("sales_empty", "営業\n未設定", 760, 110, 230, 80, "#f8cecc", dashed=True))
+        for pm_node_id in pm_node_ids:
+            cells.append(draw_edge(f"edge_sales_empty_{pm_node_id}", "sales_empty", pm_node_id))
 
-    # その他役職はプロジェクトの下
+    # PM -> 他メンバー の矢印
     for i, assignment in enumerate(other_assignments):
         member = session.get(Member, assignment.member_id)
         if not member:
             continue
+        dept = session.get(Department, member.department_id)
         node_id = f"member_{assignment.id}"
-        x = 80 + (i % 4) * 230
-        y = 240 + (i // 4) * 110
+        x = 80 + (i % 4) * 240
+        y = 300 + (i // 4) * 120
         cells.append(draw_node(
             node_id,
-            f"{assignment.role}\n{member.name}\n{assignment.hours_per_month}h/月",
+            f"{assignment.role}\n{member.name}\n部署: {dept.name if dept else ''}\n{assignment.hours_per_month}h/月",
             x,
             y,
-            200,
-            80,
+            220,
+            90,
             "#d5e8d4"
         ))
-        cells.append(draw_edge(f"edge_member_{assignment.id}", "project", node_id))
+        for pm_node_id in pm_node_ids:
+            cells.append(draw_edge(f"edge_pm_{pm_node_id}_member_{assignment.id}", pm_node_id, node_id))
 
     xml = f'''<mxfile host="app.diagrams.net">
   <diagram name="{html.escape(project.name)}">
@@ -239,7 +316,6 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
     </mxGraphModel>
   </diagram>
 </mxfile>'''
-
     return Response(
         content=xml,
         media_type="application/xml",
