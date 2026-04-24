@@ -16,7 +16,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# これはプロジェクト内での「役割」
 FIXED_ROLES = ["PM", "営業", "Backend", "Frontend", "Infra", "Designer", "QA", "Support", "Other"]
 
 @app.on_event("startup")
@@ -40,13 +39,14 @@ def create_department(dept: Department, session: Session = Depends(get_session))
 
 @app.get("/departments")
 def list_departments(session: Session = Depends(get_session)):
-    return session.exec(select(Department)).all()
+    return session.exec(select(Department).order_by(Department.company_name, Department.name)).all()
 
 @app.put("/departments/{department_id}")
 def update_department(department_id: int, payload: DepartmentUpdate, session: Session = Depends(get_session)):
     dept = session.get(Department, department_id)
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found")
+    dept.company_name = payload.company_name
     dept.name = payload.name
     session.add(dept)
     session.commit()
@@ -57,7 +57,7 @@ def update_department(department_id: int, payload: DepartmentUpdate, session: Se
 def delete_department(department_id: int, session: Session = Depends(get_session)):
     members = session.exec(select(Member).where(Member.department_id == department_id)).all()
     if members:
-        raise HTTPException(status_code=400, detail="この部署に所属するメンバーがいるため削除できません")
+        raise HTTPException(status_code=400, detail="この会社・部署に所属するメンバーがいるため削除できません")
     dept = session.get(Department, department_id)
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found")
@@ -67,6 +67,9 @@ def delete_department(department_id: int, session: Session = Depends(get_session
 
 @app.post("/members")
 def create_member(member: Member, session: Session = Depends(get_session)):
+    dept = session.get(Department, member.department_id)
+    if not dept:
+        raise HTTPException(status_code=400, detail="指定された会社・部署が存在しません")
     session.add(member)
     session.commit()
     session.refresh(member)
@@ -81,6 +84,7 @@ def list_members(session: Session = Depends(get_session)):
         assigned_hours = sum(a.hours_per_month for a in assignments)
         dept = session.get(Department, member.department_id)
         data = member.model_dump()
+        data["company_name"] = dept.company_name if dept else ""
         data["department_name"] = dept.name if dept else ""
         data["assigned_hours"] = assigned_hours
         data["available_hours"] = member.monthly_capacity_hours - assigned_hours
@@ -93,6 +97,10 @@ def update_member(member_id: int, payload: MemberUpdate, session: Session = Depe
     if not member:
         raise HTTPException(status_code=404, detail="Member not found")
     update_data = payload.model_dump(exclude_unset=True)
+    if "department_id" in update_data:
+        dept = session.get(Department, update_data["department_id"])
+        if not dept:
+            raise HTTPException(status_code=400, detail="指定された会社・部署が存在しません")
     for key, value in update_data.items():
         setattr(member, key, value)
     session.add(member)
@@ -165,7 +173,7 @@ def list_assignments(session: Session = Depends(get_session)):
         dept = session.get(Department, member.department_id) if member else None
         data = a.model_dump()
         data["member_name"] = member.name if member else ""
-        data["company_name"] = member.company_name if member else ""
+        data["company_name"] = dept.company_name if dept else ""
         data["position_name"] = member.position_name if member else ""
         data["department_name"] = dept.name if dept else ""
         data["project_name"] = project.name if project else ""
@@ -196,7 +204,7 @@ def suggest_members(req: SuggestRequest, session: Session = Depends(get_session)
         suggestions.append({
             "member_id": member.id,
             "name": member.name,
-            "company_name": member.company_name,
+            "company_name": dept.company_name if dept else "",
             "position_name": member.position_name,
             "department_name": dept.name if dept else "",
             "skills": member.skills,
@@ -230,7 +238,7 @@ def member_label(role: str, member: Member, dept: Department | None, hours: int)
     return (
         f"役割: {role}\n"
         f"氏名: {member.name}\n"
-        f"会社: {member.company_name}\n"
+        f"会社: {dept.company_name if dept else ''}\n"
         f"役職: {member.position_name}\n"
         f"部署: {dept.name if dept else ''}\n"
         f"{hours}h/月"
@@ -262,15 +270,7 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
             dept = session.get(Department, member.department_id)
             node_id = f"pm_{assignment.id}"
             pm_node_ids.append(node_id)
-            cells.append(draw_node(
-                node_id,
-                member_label("PM", member, dept, assignment.hours_per_month),
-                390 + i * 260,
-                130,
-                240,
-                140,
-                "#fff2cc"
-            ))
+            cells.append(draw_node(node_id, member_label("PM", member, dept, assignment.hours_per_month), 390 + i * 260, 130, 240, 140, "#fff2cc"))
     else:
         pm_node_ids.append("pm_empty")
         cells.append(draw_node("pm_empty", "役割: PM\n未設定", 420, 140, 240, 90, "#f8cecc", dashed=True))
@@ -282,15 +282,7 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
                 continue
             dept = session.get(Department, member.department_id)
             node_id = f"sales_{assignment.id}"
-            cells.append(draw_node(
-                node_id,
-                member_label("営業", member, dept, assignment.hours_per_month),
-                770,
-                120 + i * 150,
-                250,
-                140,
-                "#e1d5e7"
-            ))
+            cells.append(draw_node(node_id, member_label("営業", member, dept, assignment.hours_per_month), 770, 120 + i * 150, 250, 140, "#e1d5e7"))
             for pm_node_id in pm_node_ids:
                 cells.append(draw_edge(f"edge_sales_{assignment.id}_{pm_node_id}", node_id, pm_node_id))
     else:
@@ -306,15 +298,7 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
         node_id = f"member_{assignment.id}"
         x = 60 + (i % 4) * 270
         y = 340 + (i // 4) * 170
-        cells.append(draw_node(
-            node_id,
-            member_label(assignment.role, member, dept, assignment.hours_per_month),
-            x,
-            y,
-            250,
-            140,
-            "#d5e8d4"
-        ))
+        cells.append(draw_node(node_id, member_label(assignment.role, member, dept, assignment.hours_per_month), x, y, 250, 140, "#d5e8d4"))
         for pm_node_id in pm_node_ids:
             cells.append(draw_edge(f"edge_pm_{pm_node_id}_member_{assignment.id}", pm_node_id, node_id))
 
@@ -327,8 +311,4 @@ def export_drawio(project_id: int, session: Session = Depends(get_session)):
     </mxGraphModel>
   </diagram>
 </mxfile>'''
-    return Response(
-        content=xml,
-        media_type="application/xml",
-        headers={"Content-Disposition": f'attachment; filename="project_{project_id}.drawio"'},
-    )
+    return Response(content=xml, media_type="application/xml", headers={"Content-Disposition": f'attachment; filename="project_{project_id}.drawio"'})

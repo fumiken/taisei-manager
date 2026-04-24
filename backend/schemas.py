@@ -6,6 +6,7 @@ class SuggestRequest(BaseModel):
     required_hours: int
 
 class DepartmentUpdate(BaseModel):
+    company_name: str
     name: str
 
 class ProjectUpdate(BaseModel):
@@ -15,7 +16,6 @@ class ProjectUpdate(BaseModel):
 class MemberUpdate(BaseModel):
     name: Optional[str] = None
     department_id: Optional[int] = None
-    company_name: Optional[str] = None
     position_name: Optional[str] = None
     monthly_capacity_hours: Optional[int] = None
     skills: Optional[str] = None

@@ -11,11 +11,10 @@ export default function App() {
   const [suggestions, setSuggestions] = useState([]);
   const [message, setMessage] = useState("");
 
-  const [departmentName, setDepartmentName] = useState("");
+  const [departmentForm, setDepartmentForm] = useState({ company_name: "", name: "" });
   const [memberForm, setMemberForm] = useState({
     name: "",
     department_id: "",
-    company_name: "",
     position_name: "",
     monthly_capacity_hours: 160,
     skills: "",
@@ -53,6 +52,8 @@ export default function App() {
     monthly_capacity_hours: Number(m.monthly_capacity_hours),
   });
 
+  const deptLabel = (d) => `${d.company_name} / ${d.name}`;
+
   return (
     <div>
       <nav className="navbar navbar-dark bg-primary mb-4">
@@ -65,30 +66,38 @@ export default function App() {
         {message && <div className="alert alert-danger"><pre className="mb-0">{message}</pre></div>}
 
         <div className="row g-4">
-          <div className="col-12 col-xl-4">
+          <div className="col-12">
             <div className="card shadow-sm">
-              <div className="card-header fw-bold">部署登録・編集・削除</div>
+              <div className="card-header fw-bold">会社名・部署名登録・編集・削除</div>
               <div className="card-body">
-                <div className="input-group mb-3">
-                  <input className="form-control" placeholder="部署名" value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} />
-                  <button className="btn btn-primary" onClick={() => run(async () => {
-                    if (!departmentName) return;
-                    await apiPost("/departments", { name: departmentName });
-                    setDepartmentName("");
-                  })}>追加</button>
+                <div className="row g-2 mb-3">
+                  <div className="col-md-4">
+                    <input className="form-control" placeholder="会社名" value={departmentForm.company_name} onChange={(e) => setDepartmentForm({ ...departmentForm, company_name: e.target.value })} />
+                  </div>
+                  <div className="col-md-4">
+                    <input className="form-control" placeholder="部署名" value={departmentForm.name} onChange={(e) => setDepartmentForm({ ...departmentForm, name: e.target.value })} />
+                  </div>
+                  <div className="col-md-2 d-grid">
+                    <button className="btn btn-primary" onClick={() => run(async () => {
+                      if (!departmentForm.company_name || !departmentForm.name) return;
+                      await apiPost("/departments", departmentForm);
+                      setDepartmentForm({ company_name: "", name: "" });
+                    })}>追加</button>
+                  </div>
                 </div>
 
                 <div className="table-responsive">
                   <table className="table table-sm table-bordered align-middle">
-                    <thead className="table-light"><tr><th>ID</th><th>部署名</th><th>操作</th></tr></thead>
+                    <thead className="table-light"><tr><th>ID</th><th>会社名</th><th>部署名</th><th>操作</th></tr></thead>
                     <tbody>{departments.map((d) => (
                       <tr key={d.id}>
                         <td>{d.id}</td>
+                        <td>{editingDepartment?.id === d.id ? <input className="form-control form-control-sm" value={editingDepartment.company_name} onChange={(e) => setEditingDepartment({ ...editingDepartment, company_name: e.target.value })} /> : d.company_name}</td>
                         <td>{editingDepartment?.id === d.id ? <input className="form-control form-control-sm" value={editingDepartment.name} onChange={(e) => setEditingDepartment({ ...editingDepartment, name: e.target.value })} /> : d.name}</td>
                         <td>
                           {editingDepartment?.id === d.id ? (
                             <div className="btn-group btn-group-sm">
-                              <button className="btn btn-success" onClick={() => run(async () => { await apiPut(`/departments/${d.id}`, { name: editingDepartment.name }); setEditingDepartment(null); })}>保存</button>
+                              <button className="btn btn-success" onClick={() => run(async () => { await apiPut(`/departments/${d.id}`, { company_name: editingDepartment.company_name, name: editingDepartment.name }); setEditingDepartment(null); })}>保存</button>
                               <button className="btn btn-secondary" onClick={() => setEditingDepartment(null)}>取消</button>
                             </div>
                           ) : (
@@ -106,42 +115,41 @@ export default function App() {
             </div>
           </div>
 
-          <div className="col-12 col-xl-8">
+          <div className="col-12">
             <div className="card shadow-sm">
               <div className="card-header fw-bold">メンバー登録・編集・削除</div>
               <div className="card-body">
                 <div className="row g-2 mb-3">
                   <div className="col-md-2"><input className="form-control" placeholder="名前" value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} /></div>
-                  <div className="col-md-2"><input className="form-control" placeholder="会社名" value={memberForm.company_name} onChange={(e) => setMemberForm({ ...memberForm, company_name: e.target.value })} /></div>
-                  <div className="col-md-2"><input className="form-control" placeholder="役職名 例: 社長" value={memberForm.position_name} onChange={(e) => setMemberForm({ ...memberForm, position_name: e.target.value })} /></div>
-                  <div className="col-md-2">
+                  <div className="col-md-3">
                     <select className="form-select" value={memberForm.department_id} onChange={(e) => setMemberForm({ ...memberForm, department_id: e.target.value })}>
-                      <option value="">部署選択</option>
-                      {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                      <option value="">会社・部署選択</option>
+                      {departments.map((d) => <option key={d.id} value={d.id}>{deptLabel(d)}</option>)}
                     </select>
                   </div>
+                  <div className="col-md-2"><input className="form-control" placeholder="役職名 例: 社長" value={memberForm.position_name} onChange={(e) => setMemberForm({ ...memberForm, position_name: e.target.value })} /></div>
                   <div className="col-md-1"><input className="form-control" type="number" placeholder="上限" value={memberForm.monthly_capacity_hours} onChange={(e) => setMemberForm({ ...memberForm, monthly_capacity_hours: e.target.value })} /></div>
-                  <div className="col-md-2"><input className="form-control" placeholder="スキル" value={memberForm.skills} onChange={(e) => setMemberForm({ ...memberForm, skills: e.target.value })} /></div>
+                  <div className="col-md-3"><input className="form-control" placeholder="スキル" value={memberForm.skills} onChange={(e) => setMemberForm({ ...memberForm, skills: e.target.value })} /></div>
                   <div className="col-md-1 d-grid"><button className="btn btn-primary" onClick={() => run(async () => {
                     await apiPost("/members", memberPayload(memberForm));
-                    setMemberForm({ name: "", department_id: "", company_name: "", position_name: "", monthly_capacity_hours: 160, skills: "" });
+                    setMemberForm({ name: "", department_id: "", position_name: "", monthly_capacity_hours: 160, skills: "" });
                   })}>追加</button></div>
                 </div>
 
                 <div className="table-responsive">
                   <table className="table table-sm table-bordered align-middle">
-                    <thead className="table-light"><tr><th>ID</th><th>名前</th><th>会社名</th><th>役職名</th><th>部署</th><th>スキル</th><th>上限</th><th>割当</th><th>空き</th><th>操作</th></tr></thead>
+                    <thead className="table-light"><tr><th>ID</th><th>名前</th><th>会社名</th><th>部署名</th><th>役職名</th><th>スキル</th><th>上限</th><th>割当</th><th>空き</th><th>操作</th></tr></thead>
                     <tbody>{members.map((m) => (
                       <tr key={m.id}>
                         <td>{m.id}</td>
                         <td>{editingMember?.id === m.id ? <input className="form-control form-control-sm" value={editingMember.name} onChange={(e) => setEditingMember({ ...editingMember, name: e.target.value })} /> : m.name}</td>
-                        <td>{editingMember?.id === m.id ? <input className="form-control form-control-sm" value={editingMember.company_name || ""} onChange={(e) => setEditingMember({ ...editingMember, company_name: e.target.value })} /> : m.company_name}</td>
-                        <td>{editingMember?.id === m.id ? <input className="form-control form-control-sm" value={editingMember.position_name || ""} onChange={(e) => setEditingMember({ ...editingMember, position_name: e.target.value })} /> : m.position_name}</td>
+                        <td>{m.company_name}</td>
                         <td>{editingMember?.id === m.id ? (
                           <select className="form-select form-select-sm" value={editingMember.department_id} onChange={(e) => setEditingMember({ ...editingMember, department_id: e.target.value })}>
-                            {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                            {departments.map((d) => <option key={d.id} value={d.id}>{deptLabel(d)}</option>)}
                           </select>
                         ) : m.department_name}</td>
+                        <td>{editingMember?.id === m.id ? <input className="form-control form-control-sm" value={editingMember.position_name || ""} onChange={(e) => setEditingMember({ ...editingMember, position_name: e.target.value })} /> : m.position_name}</td>
                         <td>{editingMember?.id === m.id ? <input className="form-control form-control-sm" value={editingMember.skills} onChange={(e) => setEditingMember({ ...editingMember, skills: e.target.value })} /> : m.skills}</td>
                         <td>{editingMember?.id === m.id ? <input className="form-control form-control-sm" type="number" value={editingMember.monthly_capacity_hours} onChange={(e) => setEditingMember({ ...editingMember, monthly_capacity_hours: e.target.value })} /> : m.monthly_capacity_hours}</td>
                         <td>{m.assigned_hours}</td>
@@ -221,7 +229,7 @@ export default function App() {
                   <div className="col-md-3">
                     <select className="form-select" value={assignmentForm.member_id} onChange={(e) => setAssignmentForm({ ...assignmentForm, member_id: e.target.value })}>
                       <option value="">メンバー選択</option>
-                      {members.map((m) => <option key={m.id} value={m.id}>{m.name}（{m.company_name}/{m.position_name}）</option>)}
+                      {members.map((m) => <option key={m.id} value={m.id}>{m.name}（{m.company_name}/{m.department_name}/{m.position_name}）</option>)}
                     </select>
                   </div>
                   <div className="col-md-2">
@@ -237,10 +245,10 @@ export default function App() {
 
                 <div className="table-responsive">
                   <table className="table table-sm table-bordered align-middle">
-                    <thead className="table-light"><tr><th>ID</th><th>プロジェクト</th><th>メンバー</th><th>会社</th><th>役職</th><th>部署</th><th>役割</th><th>工数</th><th>操作</th></tr></thead>
+                    <thead className="table-light"><tr><th>ID</th><th>プロジェクト</th><th>メンバー</th><th>会社</th><th>部署</th><th>役職</th><th>役割</th><th>工数</th><th>操作</th></tr></thead>
                     <tbody>{assignments.map((a) => (
                       <tr key={a.id}>
-                        <td>{a.id}</td><td>{a.project_name}</td><td>{a.member_name}</td><td>{a.company_name}</td><td>{a.position_name}</td><td>{a.department_name}</td><td><span className="badge text-bg-info">{a.role}</span></td><td>{a.hours_per_month}h/月</td>
+                        <td>{a.id}</td><td>{a.project_name}</td><td>{a.member_name}</td><td>{a.company_name}</td><td>{a.department_name}</td><td>{a.position_name}</td><td><span className="badge text-bg-info">{a.role}</span></td><td>{a.hours_per_month}h/月</td>
                         <td><button className="btn btn-sm btn-outline-danger" onClick={() => run(async () => await apiDelete(`/assignments/${a.id}`))}>削除</button></td>
                       </tr>
                     ))}</tbody>
@@ -264,8 +272,8 @@ export default function App() {
 
                 <div className="table-responsive">
                   <table className="table table-sm table-bordered align-middle">
-                    <thead className="table-light"><tr><th>名前</th><th>会社</th><th>役職</th><th>部署</th><th>スキル</th><th>空き工数</th><th>スコア</th></tr></thead>
-                    <tbody>{suggestions.map((s) => <tr key={s.member_id}><td>{s.name}</td><td>{s.company_name}</td><td>{s.position_name}</td><td>{s.department_name}</td><td>{s.skills}</td><td>{s.available_hours}</td><td>{s.score}</td></tr>)}</tbody>
+                    <thead className="table-light"><tr><th>名前</th><th>会社</th><th>部署</th><th>役職</th><th>スキル</th><th>空き工数</th><th>スコア</th></tr></thead>
+                    <tbody>{suggestions.map((s) => <tr key={s.member_id}><td>{s.name}</td><td>{s.company_name}</td><td>{s.department_name}</td><td>{s.position_name}</td><td>{s.skills}</td><td>{s.available_hours}</td><td>{s.score}</td></tr>)}</tbody>
                   </table>
                 </div>
               </div>
